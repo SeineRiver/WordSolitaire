@@ -1,6 +1,19 @@
-<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M22 19.2727C22 20.779 20.779 22 19.2727 22H14.7273C13.221 22 12 20.779 12 19.2727V12H19.2727C20.779 12 22 13.221 22 14.7273V19.2727Z" fill="#68C4FF"/>
-<path d="M20 2C21.1046 2 22 2.89543 22 4V7C22 8.10457 21.1046 9 20 9H17C15.8954 9 15 8.10457 15 7V4C15 2.89543 15.8954 2 17 2H20Z" fill="#0C79D8"/>
-<path d="M7 15C8.10457 15 9 15.8954 9 17V20C9 21.1046 8.10457 22 7 22H4C2.89543 22 2 21.1046 2 20V17C2 15.8954 2.89543 15 4 15H7Z" fill="#0C79D8"/>
-<path d="M12 12H4.72727C3.22104 12 2 10.779 2 9.27273V4.72727C2 3.22104 3.22104 2 4.72727 2H9.27273C10.779 2 12 3.22104 12 4.72727V12Z" fill="#2E9EFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Solitaire Associations app icon">
+  <rect width="512" height="512" rx="112" fill="#ff8257"/>
+  <circle cx="425" cy="90" r="54" fill="#ffe27a" opacity=".42"/>
+  <circle cx="86" cy="425" r="72" fill="#ffde7a" opacity=".26"/>
+  <rect x="149" y="104" width="250" height="330" rx="31" fill="#123f3a"/>
+  <rect x="113" y="91" width="250" height="330" rx="31" fill="#fff4d2" stroke="#fffdf0" stroke-width="8"/>
+  <g>
+    <rect x="167" y="140" width="172" height="144" rx="25" fill="#dcf1e7"/>
+    <path d="M207 207h90" fill="none" stroke="#527568" stroke-width="12" stroke-linecap="round"/>
+    <path d="M207 239h58" fill="none" stroke="#527568" stroke-width="12" stroke-linecap="round" opacity=".7"/>
+    <circle cx="205" cy="176" r="18" fill="#ff6e62"/>
+    <circle cx="252" cy="176" r="18" fill="#42b7a5"/>
+    <circle cx="299" cy="176" r="18" fill="#5989ec"/>
+    <path d="M222 176h13M269 176h13" stroke="#fffdf2" stroke-width="7" stroke-linecap="round"/>
+    <path d="M181 320h144" stroke="#d9c98d" stroke-width="8" stroke-linecap="round"/>
+    <path d="M181 350h102" stroke="#d9c98d" stroke-width="8" stroke-linecap="round" opacity=".75"/>
+  </g>
+  <path d="M361 334l8 17 18 2-13 12 4 18-17-9-16 9 3-18-13-12 18-2z" fill="#ff745a" stroke="#fff7d8" stroke-width="5" stroke-linejoin="round"/>
 </svg>

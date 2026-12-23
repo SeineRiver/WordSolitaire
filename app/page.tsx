@@ -123,8 +123,6 @@ function normalizeGame(candidate: Partial<GameState>, level = levels[0]): GameSt
 }
 
 function hasLegalMove(game: GameState, allowCategoryStack: boolean) {
-  if (game.stock.length || game.waste.length) return true;
-
   const emptyColumns = game.tableau.flatMap((column, index) => column.length === 0 ? [index] : []);
   const sources: { source: Source; cards: Card[] }[] = [];
   game.tableau.forEach((column, index) => {
@@ -504,7 +502,7 @@ export default function Home() {
     {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories</small></button>)}</section>}
     {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
-    {noMovesAvailable && <section className="stuck-panel" role="status" aria-live="polite"><strong>No legal moves remain</strong><span>{game.history.length ? 'Undo a move or restart this deal.' : 'Restart this deal to try a new shuffle.'}</span><div>{game.history.length > 0 && <button onClick={undo}>Undo</button>}<button onClick={restart}>Restart deal</button></div></section>}
+    {noMovesAvailable && <section className="stuck-panel" role="status" aria-live="polite"><strong>{game.stock.length || game.waste.length ? 'No matching moves on the board' : 'No legal moves remain'}</strong><span>{game.stock.length ? 'Open a card from the stock pile to continue.' : game.waste.length ? 'Redeal the waste pile to see the cards again.' : game.history.length ? 'Undo a move or restart this deal.' : 'Restart this deal to try a new shuffle.'}</span><div>{game.stock.length > 0 && <button onClick={drawCard}>Open card</button>}{game.stock.length === 0 && game.waste.length > 0 && <button onClick={redeal}>Redeal</button>}{game.history.length > 0 && <button onClick={undo}>Undo</button>}<button onClick={restart}>Restart deal</button></div></section>}
     <div className="play-area">
     <section className="stock-row" aria-label="Draw pile">
       <div className="stock-moves"><span>Moves</span><strong>{game.moves}</strong></div>
