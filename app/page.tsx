@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import categoryData from '../content/categories.json';
 import levelData from '../content/levels.json';
 import themeData from '../content/themes.json';
+import { CardFace, labelSizeClass, resolveCardVisual } from './card-face.mjs';
 
 type Category = { id: string; name: string; words: string[]; visual?: { kind?: string; key?: string }; wordVisuals?: Record<string, string>; wordImages?: Record<string, string>; categoryImage?: string };
 type Card = { id: string; type: 'word' | 'category'; label: string; categoryId: string; faceUp: boolean };
@@ -19,22 +20,6 @@ type Theme = { id: string; name: string; colors: Record<string, string>; cards: 
 const categories = new Map((categoryData.categories as Category[]).map((category) => [category.id, category]));
 const themes = themeData.themes as Theme[];
 const themeMap = new Map(themes.map((theme) => [theme.id, theme]));
-const iconGlyphs: Record<string, string> = {
-  palette: '🎨',
-  shapes: '◈',
-  seasons: '🍃',
-  directions: '🧭',
-  'card-suits': '🃏',
-  'five-senses': '🧍',
-  'farm-animals': '🏡',
-  weather: '🌦️',
-  'musical-instruments': '🎶',
-  'body-parts': '🫀',
-  breakfast: '🍽️',
-  sports: '🏅',
-  drinks: '🥤',
-  'rainbow-colors': '🌈',
-};
 const levels = levelData.levels.map((item) => ({ ...item, categoryCount: item.categoryCount, cardCount: item.totalCards })) as Level[];
 const SAVE_KEY = 'solitaire-associations.save-v6';
 const SETTINGS_KEY = 'solitaire-associations.settings-v1';
@@ -55,37 +40,6 @@ function validateLevels() {
   }
 }
 validateLevels();
-
-function categoryVisualReady(category: Category) {
-  if (category.visual?.kind === 'icon') return Boolean(category.visual.key && iconGlyphs[category.visual.key]) && category.words.every((word) => Boolean(category.wordVisuals?.[word]));
-  if (category.visual?.kind === 'image') return Boolean(category.visual.key && category.categoryImage) && category.words.every((word) => Boolean(category.wordImages?.[word]));
-  return false;
-}
-
-function cardVisual(categoryId: string, label: string, type: Card['type']) {
-  const category = categories.get(categoryId);
-  if (!category || !categoryVisualReady(category)) return { kind: 'text', value: label, alt: label };
-  if (category.visual!.kind === 'image') return { kind: 'image', value: type === 'category' ? category.categoryImage! : category.wordImages![label], alt: type === 'category' ? category.name : label };
-  if (type === 'category') return { kind: 'icon', value: iconGlyphs[category.visual!.key!], alt: category.name };
-  return { kind: 'icon', value: category.wordVisuals![label], alt: label };
-}
-
-function labelSizeClass(label: string) {
-  return label.length <= 5 ? 'word-short' : label.length <= 7 ? 'word-medium' : '';
-}
-
-function renderVisual(visual: { kind: string; value: string }, label?: string, showImage = true) {
-  if (visual.kind !== 'image') return visual.value;
-  if (label && !showImage) return label;
-  return <>{label && <span className="category-label">{label}</span>}<img className="card-image" src={visual.value} alt="" draggable={false} /></>;
-}
-
-function renderCategoryVisual(visual: { kind: string; value: string }, label: string, partial = false) {
-  if (partial) return <span className="category-label">{label}</span>;
-  if (visual.kind === 'image') return <><span className="category-label">{label}</span><img className="card-image" src={visual.value} alt="" draggable={false} /></>;
-  if (visual.kind === 'icon') return <><span className="category-label">{label}</span><span className="category-glyph" aria-hidden="true">{visual.value}</span></>;
-  return label;
-}
 
 function shuffled<T>(items: T[], seed: number) {
   const copy = [...items]; let state = seed || 1;
@@ -137,9 +91,11 @@ function restoreToColumn(column: Card[], cards: Card[], fromIndex = column.lengt
 }
 
 function normalizeGame(candidate: Partial<GameState>, level = levels[0]): GameState {
-  const categoryIds = Array.isArray(candidate.categoryIds) && candidate.categoryIds.length === level.categoryCount && candidate.categoryIds.every((id, index) => categories.has(id) && categories.get(id)!.words.length === level.wordCounts[index]) ? candidate.categoryIds : resolveCategoryIds(101, level);
-  const activeCategories = categoryIds.map((id) => categories.get(id)!);
   const fresh = makeGame(101, level);
+  if (!Array.isArray(candidate.categoryIds) || !candidate.categoryIds.length
+    || !candidate.categoryIds.every(id => categories.has(id))) return fresh;
+  const categoryIds = candidate.categoryIds;
+  const activeCategories = categoryIds.map((id) => categories.get(id)!);
   const tableau = Array.isArray(candidate.tableau) ? candidate.tableau.map((column) => Array.isArray(column) ? column.map((card, index) => ({ ...card, faceUp: card.faceUp ?? index === column.length - 1 })) : []) : fresh.tableau;
   return {
     ...fresh,
@@ -174,74 +130,94 @@ export default function Home() {
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
   const levelMenuRef = useRef<HTMLElement>(null);
   const currentLevelRef = useRef<HTMLButtonElement>(null);
-  const pointerDragging = useRef(false);
-  const pointerSource = useRef<{ source: Source; cardIndex?: number } | null>(null);
+  const touchGesture = useRef<{ pointerId: number; source: Source; cardIndex?: number; card: Card; x: number; y: number; moved: boolean } | null>(null);
+  const lastTouchDrop = useRef(0);
   const finishPointerDragRef = useRef<(clientX: number, clientY: number) => void>(() => {});
   const [hintArrow, setHintArrow] = useState<HintArrow | null>(null);
   const [touchDrag, setTouchDrag] = useState<TouchDrag | null>(null);
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const theme = themeMap.get(settings.themeId) ?? themes[0];
   const remaining = useMemo(() => game.tableau.reduce((total, column) => total + column.length, 0) + game.stock.length + game.waste.length, [game.tableau, game.stock, game.waste]);
   const selectedCards = selectedColumn === null ? [] : selectedColumn === 'waste' ? game.waste.slice(-1) : game.tableau[selectedColumn].slice(selectedStart ?? game.tableau[selectedColumn].length - 1);
   const selected = selectedCards[0] ?? null;
   const isComplete = remaining === 0;
+  const categoryTotals = useMemo(() => {
+    const totals = new Map(Object.entries(game.completed).map(([id, words]) => [id, words.length]));
+    for (const pile of [...game.tableau, game.stock, game.waste]) {
+      for (const card of pile) {
+        if (card.type === 'word') totals.set(card.categoryId, (totals.get(card.categoryId) ?? 0) + 1);
+      }
+    }
+    return totals;
+  }, [game.completed, game.tableau, game.stock, game.waste]);
 
   function wrongCategory(text = 'Wrong category') {
     setFlash(text);
     window.setTimeout(() => setFlash(null), 900);
   }
 
+  function beginTouchDrag(event: ReactPointerEvent<HTMLButtonElement>, card: Card, source: Source, cardIndex?: number) {
+    if (settings.interactionMode !== 'drag' || event.pointerType === 'mouse' || !event.isPrimary || touchGesture.current) return;
+    touchGesture.current = { pointerId: event.pointerId, source, cardIndex, card, x: event.clientX, y: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
   function finishPointerDrag(clientX: number, clientY: number) {
-    const dragged = pointerSource.current;
-    pointerSource.current = null;
-    pointerDragging.current = false;
+    const gesture = touchGesture.current;
+    touchGesture.current = null;
     setTouchDrag(null);
-    if (!dragged) return;
-    const target = (document.elementFromPoint(clientX, clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-foundation-index], [data-card-id], [data-column-index]');
+    if (!gesture?.moved) return;
+    lastTouchDrop.current = performance.now();
+    const target = document.elementFromPoint(clientX, clientY)
+      ?.closest<HTMLElement>('[data-foundation-index], [data-card-id], [data-column-index]');
     if (!target) return;
-    if (target.dataset.foundationIndex !== undefined) { moveToFoundation(Number(target.dataset.foundationIndex)); return; }
-    if (target.dataset.cardId !== undefined) {
-      const columnIndex = target.closest<HTMLElement>('[data-column-index]')?.dataset.columnIndex;
-      const cardIndex = target.dataset.cardIndex;
-      if (columnIndex !== undefined && cardIndex !== undefined) select(Number(columnIndex), Number(cardIndex));
+    if (target.dataset.foundationIndex !== undefined) {
+      moveToFoundation(Number(target.dataset.foundationIndex));
       return;
     }
-    if (target.dataset.columnIndex !== undefined && target.querySelector('[data-card-id]') === null) moveToEmptyColumn(Number(target.dataset.columnIndex));
+    const column = target.closest<HTMLElement>('[data-column-index]')?.dataset.columnIndex;
+    if (column === undefined || Number(column) === gesture.source) return;
+    if (target.dataset.cardIndex !== undefined) select(Number(column), Number(target.dataset.cardIndex));
+    else if (!target.querySelector('[data-card-id]')) moveToEmptyColumn(Number(column));
   }
 
   finishPointerDragRef.current = finishPointerDrag;
+  const beginDragSelectRef = useRef(beginDragSelect);
+  beginDragSelectRef.current = beginDragSelect;
 
   useEffect(() => {
-    if (!isTouchDevice || settings.interactionMode !== 'drag') return;
-    const handlePointerUp = (event: PointerEvent) => finishPointerDragRef.current(event.clientX, event.clientY);
-    const handleTouchEnd = (event: TouchEvent) => {
-      const touch = event.changedTouches[0];
-      if (touch) finishPointerDragRef.current(touch.clientX, touch.clientY);
-    };
-    const handlePointerMove = (event: PointerEvent) => {
-      if (pointerDragging.current) setTouchDrag((current) => current ? { ...current, x: event.clientX, y: event.clientY } : current);
-    };
-    const handleTouchMove = (event: TouchEvent) => {
-      if (pointerDragging.current) {
-        const touch = event.touches[0];
-        if (touch) setTouchDrag((current) => current ? { ...current, x: touch.clientX, y: touch.clientY } : current);
+    if (settings.interactionMode !== 'drag') return;
+    function move(event: PointerEvent) {
+      const gesture = touchGesture.current;
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      if (!gesture.moved) {
+        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return;
+        gesture.moved = true;
+        beginDragSelectRef.current(gesture.source, gesture.cardIndex);
       }
-    };
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('touchmove', handleTouchMove, { passive: true });
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    window.addEventListener('touchend', handleTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+      setTouchDrag({ card: gesture.card, x: event.clientX, y: event.clientY });
+    }
+    function release(event: PointerEvent) {
+      if (touchGesture.current?.pointerId === event.pointerId) finishPointerDragRef.current(event.clientX, event.clientY);
+    }
+    function cancel(event: PointerEvent) {
+      if (touchGesture.current?.pointerId !== event.pointerId) return;
+      touchGesture.current = null;
+      setTouchDrag(null);
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('lostpointercapture', cancel);
     return () => {
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('touchmove', handleTouchMove);
-      window.removeEventListener('touchend', handleTouchEnd);
-      window.removeEventListener('touchcancel', handleTouchEnd);
+      touchGesture.current = null;
+      setTouchDrag(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('lostpointercapture', cancel);
     };
-  }, [isTouchDevice, settings.interactionMode]);
+  }, [settings.interactionMode]);
 
   useEffect(() => {
     if (!showSettings) return;
@@ -281,7 +257,6 @@ export default function Home() {
   }
 
   useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js'); }, []);
-  useEffect(() => { setIsTouchDevice(navigator.maxTouchPoints > 0 || 'ontouchstart' in window); }, []);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
@@ -374,7 +349,7 @@ export default function Home() {
       setSelectedColumn(null); setSelectedStart(null); setMessage(`${selected.label} is ready to receive matching words.`); return;
     }
     if (selectedCards.some((card) => card.type !== 'word' || card.categoryId !== selected.categoryId) || foundation !== selected.categoryId) { setMessage('These cards need their matching category foundation first.'); wrongCategory(); return; }
-    const categoryComplete = currentCompletedCount(selected.categoryId) + selectedCards.length >= categories.get(selected.categoryId)!.words.length;
+    const categoryComplete = currentCompletedCount(selected.categoryId) + selectedCards.length >= (categoryTotals.get(selected.categoryId) ?? 0);
     setGame((current) => ({ ...current,
       tableau: current.tableau.map((column, index) => index === selectedColumn ? revealTop(column.slice(0, selectedStart ?? column.length - 1)) : column),
       waste: selectedColumn === 'waste' ? current.waste.slice(0, -1) : current.waste,
@@ -450,31 +425,60 @@ export default function Home() {
     chooseLevel(levels[currentIndex + 1] ?? levels[0]);
   }
 
-  return <main className="app-shell"><section ref={canvasRef} className={`game-canvas theme-${theme.id} interaction-${settings.interactionMode} ${settings.reducedMotion ? 'reduced-motion' : ''}`} aria-label="Solitaire Associations game board">
-    <header className="topbar"><button className="level-select top-level" onClick={() => setShowLevels((open) => !open)} aria-expanded={showLevels}>Level {level.difficulty} - {level.cardCount} cards</button><div className="topbar-right"><button className="top-action icon-action" onClick={hint} disabled={isComplete} aria-label="Hint" title="Hint"><span aria-hidden="true">💡</span></button><button className="top-action icon-action" onClick={undo} disabled={game.history.length === 0} aria-label="Undo" title="Undo"><span aria-hidden="true">↶</span></button><button className="restart icon-action" onClick={restart} aria-label="Restart level" title="Restart"><span aria-hidden="true">↻</span></button><button className="top-action icon-action settings-action" onClick={() => setShowSettings((open) => !open)} aria-expanded={showSettings} aria-label="Settings" title="Settings"><span aria-hidden="true">⚙︎</span></button></div></header>
+  function boardCardVisual(categoryId: string, label: string, type: Card['type']) {
+    return resolveCardVisual(categories.get(categoryId), label, type === 'category', failedImages);
+  }
+
+  return <main className="app-shell"><section
+    ref={canvasRef}
+    className={`game-canvas theme-${theme.id} interaction-${settings.interactionMode} ${settings.reducedMotion ? 'reduced-motion' : ''}`}
+    aria-label="Solitaire Associations game board"
+    onPointerDownCapture={() => { lastTouchDrop.current = 0; }}
+    onClickCapture={(event) => {
+      if (event.detail && lastTouchDrop.current && performance.now() - lastTouchDrop.current < 500) {
+        event.preventDefault();
+        event.stopPropagation();
+        lastTouchDrop.current = 0;
+      }
+    }}
+    onErrorCapture={(event) => {
+      if (!(event.target instanceof HTMLImageElement)) return;
+      const source = event.target.getAttribute('src');
+      if (source) setFailedImages((current) => current.has(source) ? current : new Set([...current, source]));
+    }}
+  >
+    <header className="topbar"><button className="level-select top-level" onClick={() => setShowLevels((open) => !open)} aria-expanded={showLevels}>Level {level.difficulty} - {level.cardCount} cards</button><div className="topbar-right"><button className="top-action icon-action" onClick={hint} disabled={isComplete} aria-label="Hint" title="Hint"><span aria-hidden="true">💡</span></button><button className="top-action icon-action" onClick={undo} disabled={game.history.length === 0} aria-label="Undo" title="Undo"><span aria-hidden="true">↶</span></button><button className="restart icon-action" onClick={restart} aria-label="Restart level" title="Restart"><span aria-hidden="true">↻</span></button><button className="top-action icon-action settings-action" onClick={() => setShowSettings((open) => !open)} aria-expanded={showSettings} aria-label="Settings" title="Settings"><span aria-hidden="true">⚙︎</span></button></div>
+    {showSettings && <section className="settings-panel" aria-label="Game settings"><div className="settings-heading"><strong>Settings</strong><button onClick={() => setShowSettings(false)} aria-label="Close settings">×</button></div><label><span>Theme</span><select value={settings.themeId} onChange={(event) => setSettings((current) => ({ ...current, themeId: event.target.value }))}>{themes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label><span>Interaction</span><select value={settings.interactionMode} onChange={(event) => setSettings((current) => ({ ...current, interactionMode: event.target.value === 'drag' ? 'drag' : 'click' }))}><option value="click">Click</option><option value="drag">Drag &amp; drop</option></select></label><label><span>Reduced motion</span><input type="checkbox" checked={settings.reducedMotion} onChange={(event) => setSettings((current) => ({ ...current, reducedMotion: event.target.checked }))} /></label><label><span>Show stock count</span><input type="checkbox" checked={settings.showStockCount} onChange={(event) => setSettings((current) => ({ ...current, showStockCount: event.target.checked }))} /></label><label><span>Allow category stacking</span><input type="checkbox" checked={settings.allowCategoryStack} onChange={(event) => setSettings((current) => ({ ...current, allowCategoryStack: event.target.checked }))} /></label></section>}
+    </header>
     {flash && <div className="flash-message" role="alert">{flash}</div>}
     {hintArrow && <svg className="hint-arrow-overlay" viewBox={`0 0 ${canvasRef.current?.clientWidth ?? 1} ${canvasRef.current?.clientHeight ?? 1}`} aria-hidden="true"><defs><marker id="hint-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" /></marker></defs><path className="hint-arrow-path" d={`M ${hintArrow.from.x} ${hintArrow.from.y} Q ${(hintArrow.from.x + hintArrow.to.x) / 2 + 30} ${(hintArrow.from.y + hintArrow.to.y) / 2 - 35} ${hintArrow.to.x} ${hintArrow.to.y}`} markerEnd="url(#hint-arrowhead)" /></svg>}
-    {touchDrag && <div className={`touch-drag-ghost word-card ${touchDrag.card.type} uncovered full ${labelSizeClass(touchDrag.card.label)} ${cardVisual(touchDrag.card.categoryId, touchDrag.card.label, touchDrag.card.type).kind}`} style={{ left: touchDrag.x, top: touchDrag.y }} aria-hidden="true"><span className="card-content">{(() => { const visual = cardVisual(touchDrag.card.categoryId, touchDrag.card.label, touchDrag.card.type); return touchDrag.card.type === 'category' ? renderCategoryVisual(visual, touchDrag.card.label) : renderVisual(visual); })()}</span></div>}
-    {showSettings && <section className="settings-panel" aria-label="Game settings"><div className="settings-heading"><strong>Settings</strong><button onClick={() => setShowSettings(false)} aria-label="Close settings">×</button></div><label><span>Theme</span><select value={settings.themeId} onChange={(event) => setSettings((current) => ({ ...current, themeId: event.target.value }))}>{themes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label><span>Interaction</span><select value={settings.interactionMode} onChange={(event) => setSettings((current) => ({ ...current, interactionMode: event.target.value === 'drag' ? 'drag' : 'click' }))}><option value="click">Click</option><option value="drag">Drag &amp; drop</option></select></label><label><span>Reduced motion</span><input type="checkbox" checked={settings.reducedMotion} onChange={(event) => setSettings((current) => ({ ...current, reducedMotion: event.target.checked }))} /></label><label><span>Show stock count</span><input type="checkbox" checked={settings.showStockCount} onChange={(event) => setSettings((current) => ({ ...current, showStockCount: event.target.checked }))} /></label><label><span>Allow category stacking</span><input type="checkbox" checked={settings.allowCategoryStack} onChange={(event) => setSettings((current) => ({ ...current, allowCategoryStack: event.target.checked }))} /></label></section>}
+    {touchDrag && (() => {
+      const { card, x, y } = touchDrag;
+      const visual = boardCardVisual(card.categoryId, card.label, card.type);
+      return <div className={`touch-drag-ghost word-card ${card.type} uncovered full ${labelSizeClass(card.label)}`} style={{ left: x, top: y }} aria-hidden="true">
+        <CardFace visual={visual} category={card.type === 'category'} />
+      </div>;
+    })()}
     {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories</small></button>)}</section>}
     {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
+    <div className="play-area">
     <section className="stock-row" aria-label="Draw pile">
       <div className="stock-moves"><span>Moves</span><strong>{game.moves}</strong></div>
-    {game.waste.at(-1) ? (() => { const card = game.waste.at(-1)!; const visual = cardVisual(card.categoryId, card.label, card.type); return <button ref={(element) => { cardRefs.current[card.id] = element; }} data-card-id={card.id} draggable={settings.interactionMode === 'drag' && !isTouchDevice && !isComplete} onPointerDown={(event) => { if (isTouchDevice && settings.interactionMode === 'drag' && !isComplete) { event.preventDefault(); pointerDragging.current = true; pointerSource.current = { source: 'waste' }; setTouchDrag({ card, x: event.clientX, y: event.clientY }); beginDragSelect('waste'); } }} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect('waste'); }} className={`waste-card ${card.type} ${visual.kind} ${labelSizeClass(card.label)} ${selectedColumn === 'waste' ? 'selected' : ''}`} onClick={() => (settings.interactionMode === 'click' || !isTouchDevice) && select('waste')} disabled={isComplete} aria-label={visual.alt}><span className="card-content">{card.type === 'category' ? renderCategoryVisual(visual, card.label) : renderVisual(visual)}</span></button>; })() : <div className="waste-empty">Open a card</div>}
+    {game.waste.at(-1) ? (() => { const card = game.waste.at(-1)!; const visual = boardCardVisual(card.categoryId, card.label, card.type); return <button ref={(element) => { cardRefs.current[card.id] = element; }} data-card-id={card.id} draggable={settings.interactionMode === 'drag' && !isComplete} onPointerDown={(event) => !isComplete && beginTouchDrag(event, card, 'waste')} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect('waste'); }} className={`waste-card ${card.type} ${labelSizeClass(card.label)} ${selectedColumn === 'waste' ? 'selected' : ''}`} onClick={() => select('waste')} disabled={isComplete} aria-label={visual.alt}><CardFace visual={visual} category={card.type === 'category'} /></button>; })() : <div className="waste-empty">Open a card</div>}
       <button className={`stock-card ${!game.stock.length && game.waste.length ? 'redeal-card' : ''}`} onClick={!game.stock.length && game.waste.length ? redeal : drawCard} disabled={isComplete || (!game.stock.length && !game.waste.length)} aria-label={!game.stock.length && game.waste.length ? 'Redeal waste pile' : 'Open next card'}>{!game.stock.length && game.waste.length ? <span className="redeal-label">Redeal</span> : settings.showStockCount && <span>{game.stock.length}</span>}</button>
     </section>
-    <section className="foundation-row" aria-label="Category foundations">{game.foundations.map((categoryId, index) => { const category = categoryId ? categories.get(categoryId) ?? null : null; const completedWords = category ? game.completed[category.id] ?? [] : []; const latestWord = completedWords.at(-1); const latestWordClass = latestWord ? labelSizeClass(latestWord) : ''; const categoryVisual = category ? cardVisual(category.id, category.name, 'category') : null; const wordVisual = category && latestWord ? cardVisual(category.id, latestWord, 'word') : null; const celebrating = celebratingSlot === index && celebratingCategory ? categories.get(celebratingCategory) : null; return <button ref={(element) => { cardRefs.current[`foundation-${index}`] = element; }} data-foundation-index={index} className={`foundation ${category ? 'occupied' : ''} ${latestWord ? 'stacked' : ''} ${category ? labelSizeClass(category.name) : ''} ${celebrating ? 'completed' : ''}`} key={index} onClick={() => (settings.interactionMode === 'click' || !isTouchDevice) && moveToFoundation(index)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); moveToFoundation(index); } }} disabled={isComplete}>{celebrating ? <><span>✓ {celebrating.name}</span><small>Complete!</small></> : category ? <>{latestWord && wordVisual ? <><span className={`foundation-base ${categoryVisual!.kind}`} aria-label={categoryVisual!.alt}>{renderCategoryVisual(categoryVisual!, category.name, true)}</span><span className={`foundation-top ${latestWordClass} ${wordVisual.kind}`} aria-label={wordVisual.alt}><span className="card-content">{renderVisual(wordVisual)}</span><small>{completedWords.length}/{category.words.length}</small></span></> : <span className={`foundation-alone ${categoryVisual!.kind}`} aria-label={categoryVisual!.alt}><span className="card-content">{renderCategoryVisual(categoryVisual!, category.name)}</span><small>{completedWords.length}/{category.words.length}</small></span>}</> : <span>Category</span>}</button>; })}</section>
+    <section className="foundation-row" aria-label="Category foundations">{game.foundations.map((categoryId, index) => { const category = categoryId ? categories.get(categoryId) ?? null : null; const completedWords = category ? game.completed[category.id] ?? [] : []; const latestWord = completedWords.at(-1); const latestWordClass = latestWord ? labelSizeClass(latestWord) : ''; const categoryVisual = category ? boardCardVisual(category.id, category.name, 'category') : null; const wordVisual = category && latestWord ? boardCardVisual(category.id, latestWord, 'word') : null; const celebrating = celebratingSlot === index && celebratingCategory ? categories.get(celebratingCategory) : null; return <button ref={(element) => { cardRefs.current[`foundation-${index}`] = element; }} data-foundation-index={index} className={`foundation ${category ? 'occupied' : ''} ${latestWord ? 'stacked' : ''} ${category ? labelSizeClass(category.name) : ''} ${celebrating ? 'completed' : ''}`} key={index} onClick={() => moveToFoundation(index)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); moveToFoundation(index); } }} disabled={isComplete}>{celebrating ? <><span>✓ {celebrating.name}</span><small>Complete!</small></> : category ? <>{latestWord && wordVisual ? <><span className={`foundation-base`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category partial /></span><span className={`foundation-top ${latestWordClass}`} aria-label={wordVisual.alt}><CardFace visual={wordVisual} /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span></> : <span className={`foundation-alone`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span>}</> : <span>Category</span>}</button>; })}</section>
     <section className="tableau" aria-label="Tableau cards">{game.tableau.map((column, columnIndex) => {
-      const reveal = column.length < 2 ? 0 : Math.max(10, Math.min(20, 160 / (column.length - 1)));
-      return <div className="word-column" data-column-index={columnIndex} key={columnIndex} onClick={() => (settings.interactionMode === 'click' || !isTouchDevice) && column.length === 0 && moveToEmptyColumn(columnIndex)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag' && column.length === 0) { event.preventDefault(); moveToEmptyColumn(columnIndex); } }} role={column.length === 0 ? 'button' : undefined} tabIndex={column.length === 0 ? 0 : undefined}>{column.map((card, cardIndex) => {
+      return <div className="word-column" data-column-index={columnIndex} key={columnIndex} onClick={() => column.length === 0 && moveToEmptyColumn(columnIndex)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag' && column.length === 0) { event.preventDefault(); moveToEmptyColumn(columnIndex); } }} role={column.length === 0 ? 'button' : undefined} tabIndex={column.length === 0 ? 0 : undefined}>{column.map((card, cardIndex) => {
         const accessible = card.faceUp;
         const active = selectedColumn === columnIndex && cardIndex >= (selectedStart ?? column.length);
         const fullyShown = cardIndex === column.length - 1;
         const lengthClass = labelSizeClass(card.label);
-        const visual = cardVisual(card.categoryId, card.label, card.type);
-        return <button ref={(element) => { cardRefs.current[card.id] = element; }} data-card-id={card.id} data-card-index={cardIndex} draggable={settings.interactionMode === 'drag' && !isTouchDevice && accessible && !isComplete} onPointerDown={(event) => { if (isTouchDevice && settings.interactionMode === 'drag' && accessible && !isComplete) { event.preventDefault(); pointerDragging.current = true; pointerSource.current = { source: columnIndex, cardIndex }; setTouchDrag({ card, x: event.clientX, y: event.clientY }); beginDragSelect(columnIndex, cardIndex); } }} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect(columnIndex, cardIndex); }} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); select(columnIndex, cardIndex); } }} className={`word-card ${card.type} ${card.faceUp ? 'uncovered' : 'covered'} ${fullyShown ? 'full' : ''} ${lengthClass} ${visual.kind} ${active ? 'selected' : ''}`} disabled={!accessible || isComplete} key={card.id} style={{ top: cardIndex * reveal, zIndex: cardIndex }} onClick={() => (settings.interactionMode === 'click' || !isTouchDevice) && select(columnIndex, cardIndex)} aria-label={visual.alt}>{card.faceUp ? <span className="card-content">{card.type === 'category' ? renderCategoryVisual(visual, card.label, !fullyShown) : renderVisual(visual)}</span> : ''}</button>;
+        const visual = boardCardVisual(card.categoryId, card.label, card.type);
+        return <button ref={(element) => { cardRefs.current[card.id] = element; }} data-card-id={card.id} data-card-index={cardIndex} draggable={settings.interactionMode === 'drag' && accessible && !isComplete} onPointerDown={(event) => accessible && !isComplete && beginTouchDrag(event, card, columnIndex, cardIndex)} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect(columnIndex, cardIndex); }} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); select(columnIndex, cardIndex); } }} className={`word-card ${card.type} ${card.faceUp ? 'uncovered' : 'covered'} ${fullyShown ? 'full' : ''} ${lengthClass} ${active ? 'selected' : ''}`} disabled={!accessible || isComplete} key={card.id} onClick={() => select(columnIndex, cardIndex)} aria-label={card.faceUp ? visual.alt : 'Face-down card'}>{card.faceUp ? <CardFace visual={visual} category={card.type === 'category'} partial={!fullyShown} /> : ''}</button>;
       })}</div>;
     })}</section>
+    </div>
   </section></main>;
 }

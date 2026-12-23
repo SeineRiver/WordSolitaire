@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { categoryGlyphs, glyphArtwork } from '../app/card-face.mjs';
 
 const categories = JSON.parse(fs.readFileSync(new URL('../content/categories.json', import.meta.url)));
 const levels = JSON.parse(fs.readFileSync(new URL('../content/levels.json', import.meta.url)));
@@ -10,6 +11,16 @@ for (const category of categories.categories) {
   if (!category.id || categoryIds.has(category.id)) fail(`Duplicate or missing category ID: ${category.id}`);
   if (!Array.isArray(category.words) || category.words.length === 0) fail(`Category has no words: ${category.id}`);
   if (new Set(category.words).size !== category.words.length) fail(`Duplicate words: ${category.id}`);
+  if (category.visual?.kind === 'icon') {
+    const glyphs = [categoryGlyphs[category.visual.key], ...category.words.map(word => category.wordVisuals?.[word])];
+    for (const glyph of glyphs) {
+      if (!glyph) fail(`Missing glyph: ${category.id}`);
+      const { image } = glyphArtwork(glyph);
+      if (image && !fs.existsSync(new URL(`../public${image}`, import.meta.url))) {
+        fail(`Missing bundled glyph: ${category.id} ${glyph} (${image})`);
+      }
+    }
+  }
   categoryIds.add(category.id);
   availableByWordCount.set(category.words.length, (availableByWordCount.get(category.words.length) ?? 0) + 1);
 }
