@@ -27,6 +27,7 @@ const themeMap = new Map(themes.map((theme) => [theme.id, theme]));
 const levels = levelData.levels.map((item) => ({ ...item, categoryCount: item.categoryCount, cardCount: item.totalCards })) as Level[];
 const SAVE_KEY = 'solitaire-associations.save-v6';
 const SETTINGS_KEY = 'solitaire-associations.settings-v1';
+const PERSONAL_BESTS_KEY = 'solitaire-associations.personal-bests-v1';
 const DEFAULT_SETTINGS: Settings = { themeId: 'default', reducedMotion: false, showStockCount: true, allowCategoryStack: true, interactionMode: 'drag' };
 
 function validateLevels() {
@@ -173,11 +174,13 @@ export default function Home() {
   const [showLevels, setShowLevels] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [personalBests, setPersonalBests] = useState<Record<string, number>>({});
   const [celebratingSlot, setCelebratingSlot] = useState<number | null>(null);
   const [celebratingCategory, setCelebratingCategory] = useState<string | null>(null);
   const [message, setMessage] = useState('Move an uncovered category card to an empty foundation.');
   const [flash, setFlash] = useState<string | null>(null);
   const [saveReady, setSaveReady] = useState(false);
+  const [personalBestsReady, setPersonalBestsReady] = useState(false);
   const [dismissedNoMoveNoticeKey, setDismissedNoMoveNoticeKey] = useState<string | null>(null);
   const canvasRef = useRef<HTMLElement>(null);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -359,6 +362,21 @@ export default function Home() {
   useEffect(() => { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }, [settings]);
   useEffect(() => {
     try {
+      const saved = JSON.parse(localStorage.getItem(PERSONAL_BESTS_KEY) || '{}');
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        const valid: Record<string, number> = {};
+        for (const item of levels) {
+          const score = saved[item.id];
+          if (Number.isSafeInteger(score) && score >= 0) valid[item.id] = score;
+        }
+        setPersonalBests(valid);
+      }
+    } catch { /* Ignore malformed local personal-best data. */ }
+    setPersonalBestsReady(true);
+  }, []);
+  useEffect(() => { if (personalBestsReady) localStorage.setItem(PERSONAL_BESTS_KEY, JSON.stringify(personalBests)); }, [personalBests, personalBestsReady]);
+  useEffect(() => {
+    try {
       const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
       const savedLevel = levels.find((item) => item.id === saved?.levelId);
       if ((saved?.schemaVersion === 5 || saved?.schemaVersion === 6) && savedLevel && saved?.game) { setLevel(savedLevel); setGame(normalizeGame(saved.game, savedLevel)); }
@@ -367,6 +385,10 @@ export default function Home() {
     setSaveReady(true);
   }, []);
   useEffect(() => { if (saveReady) localStorage.setItem(SAVE_KEY, JSON.stringify({ schemaVersion: 6, levelId: level.id, updatedAt: new Date().toISOString(), game })); }, [game, level, saveReady]);
+  useEffect(() => {
+    if (!saveReady || !personalBestsReady || !isComplete) return;
+    setPersonalBests((current) => current[level.id] !== undefined && current[level.id] <= game.moves ? current : { ...current, [level.id]: game.moves });
+  }, [game.moves, isComplete, level.id, personalBestsReady, saveReady]);
 
   function select(source: Source, cardIndex?: number) {
     const column = source === 'waste' ? null : game.tableau[source];
@@ -681,7 +703,7 @@ export default function Home() {
       const visual = flight.card.faceUp ? boardCardVisual(flight.card.categoryId, flight.card.label, flight.card.type) : null;
       return <div key={flight.card.id} className={`word-card shuffle-flight-card ${flight.card.type} ${flight.card.faceUp ? `uncovered full ${labelSizeClass(flight.card.label)}` : 'covered'}`} style={{ left: flight.from.left, top: flight.from.top, width: flight.from.width, height: flight.from.height, transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scaleX}, ${scaleY}) rotate(${turn}deg)`, transitionDuration: shuffleAnimation.phase === 'gather' ? '460ms' : shuffleAnimation.phase === 'scatter' ? '540ms' : '220ms', transitionDelay: shuffleAnimation.phase === 'gather' ? `${(index % 12) * 7}ms` : '0ms' }}>{visual && <CardFace visual={visual} category={flight.card.type === 'category'} />}</div>;
     })}</div>}
-    {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories</small></button>)}</section>}
+    {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories · {personalBests[item.id] !== undefined ? `Best ${personalBests[item.id]} moves` : 'Best —'}</small></button>)}</section>}
     {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
     {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves this cycle.' : game.stock.length ? 'No match. Open a card.' : game.waste.length ? 'No match. Redeal the waste.' : 'No legal moves. Undo or restart.'}</strong>{game.drawCycle.deadEnd && <div className="stuck-panel-actions"><button className="stuck-panel-action" onClick={shuffleRemainingCards} title="Shuffle the face-down cards, stock, and waste; costs 20 moves">Shuffle hidden · +20</button>{faceDownCardCount > 0 && <button className="stuck-panel-action" onClick={freeOneFaceDownCardPerPile} title="Move one random face-down card from each tableau pile to stock; costs 20 moves">Free 1 per pile · +20</button>}</div>}</section>}
