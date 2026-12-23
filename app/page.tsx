@@ -10,13 +10,16 @@ type Category = { id: string; name: string; words: string[]; visual?: { kind?: s
 type Card = { id: string; type: 'word' | 'category'; label: string; categoryId: string; faceUp: boolean };
 type Source = number | 'waste';
 type DrawCycleState = { drawsRemaining: number; hadLegalMove: boolean; deadEnd: boolean; cycleId: number };
-type Move = { kind: 'stack' | 'foundation' | 'draw' | 'redeal' | 'shuffle'; from: Source | 'stock'; fromIndex?: number; to?: number; cards: Card[]; drawCycleBefore?: DrawCycleState; previousLayout?: { tableau: Card[][]; stock: Card[]; waste: Card[] } };
+type Move = { kind: 'stack' | 'foundation' | 'draw' | 'redeal' | 'shuffle'; from: Source | 'stock'; fromIndex?: number; to?: number; cards: Card[]; moveCost?: number; drawCycleBefore?: DrawCycleState; previousLayout?: { tableau: Card[][]; stock: Card[]; waste: Card[] } };
 type Level = { id: string; name: string; difficulty: number; difficultyScore: number; totalCards: number; categoryCount: number; wordCounts: number[]; cardCount: number };
 type GameState = { categoryIds: string[]; tableau: Card[][]; stock: Card[]; waste: Card[]; foundations: (string | null)[]; completed: Record<string, string[]>; moves: number; history: Move[]; drawCycle: DrawCycleState };
 type Settings = { themeId: string; reducedMotion: boolean; showStockCount: boolean; allowCategoryStack: boolean; interactionMode: 'click' | 'drag' };
 type HintArrow = { from: { x: number; y: number }; to: { x: number; y: number } };
 type TouchDrag = { card: Card; x: number; y: number };
 type Theme = { id: string; name: string; colors: Record<string, string>; cards: { borderWidth: number; borderRadius: number; shadow: string } };
+type FlightRect = { left: number; top: number; width: number; height: number };
+type FlyingCard = { card: Card; from: FlightRect; center: FlightRect; destination?: FlightRect; turn: number };
+type ShuffleAnimation = { phase: 'source' | 'gather' | 'mix' | 'scatter'; cards: FlyingCard[] };
 
 const categories = new Map((categoryData.categories as Category[]).map((category) => [category.id, category]));
 const themes = themeData.themes as Theme[];
@@ -178,6 +181,8 @@ export default function Home() {
   const [dismissedNoMoveNoticeKey, setDismissedNoMoveNoticeKey] = useState<string | null>(null);
   const canvasRef = useRef<HTMLElement>(null);
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
+  const stockPileRef = useRef<HTMLButtonElement>(null);
+  const wastePileRef = useRef<HTMLElement>(null);
   const levelMenuRef = useRef<HTMLElement>(null);
   const currentLevelRef = useRef<HTMLButtonElement>(null);
   const touchGesture = useRef<{ pointerId: number; source: Source; cardIndex?: number; card: Card; x: number; y: number; moved: boolean } | null>(null);
@@ -185,6 +190,7 @@ export default function Home() {
   const finishPointerDragRef = useRef<(clientX: number, clientY: number) => void>(() => {});
   const [hintArrow, setHintArrow] = useState<HintArrow | null>(null);
   const [touchDrag, setTouchDrag] = useState<TouchDrag | null>(null);
+  const [shuffleAnimation, setShuffleAnimation] = useState<ShuffleAnimation | null>(null);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const theme = themeMap.get(settings.themeId) ?? themes[0];
   const remaining = useMemo(() => game.tableau.reduce((total, column) => total + column.length, 0) + game.stock.length + game.waste.length, [game.tableau, game.stock, game.waste]);
@@ -299,6 +305,34 @@ export default function Home() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [showLevels, level.id]);
+
+  useEffect(() => {
+    if (shuffleAnimation?.phase !== 'mix') return;
+    const timer = window.setTimeout(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) { setShuffleAnimation(null); return; }
+      const canvasRect = canvas.getBoundingClientRect();
+      const rectFor = (element: HTMLElement): FlightRect => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left - canvasRect.left, top: rect.top - canvasRect.top, width: rect.width, height: rect.height };
+      };
+      setShuffleAnimation((current) => current ? {
+        ...current,
+        phase: 'scatter',
+        cards: current.cards.map((flight) => {
+          const target = cardRefs.current[flight.card.id] ?? stockPileRef.current;
+          return { ...flight, destination: target ? rectFor(target) : flight.center };
+        }),
+      } : null);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [shuffleAnimation?.phase, game.tableau, game.stock]);
+
+  useEffect(() => {
+    if (shuffleAnimation?.phase !== 'scatter') return;
+    const timer = window.setTimeout(() => setShuffleAnimation(null), 650);
+    return () => window.clearTimeout(timer);
+  }, [shuffleAnimation?.phase]);
 
   function showHintArrow(sourceKey: string, destinationKey: string) {
     window.requestAnimationFrame(() => {
@@ -456,8 +490,42 @@ export default function Home() {
     const cards = [...game.tableau.flat(), ...game.stock, ...game.waste];
     const { tableau, stock } = dealRemainingCards(cards, randomSeed());
     dismissNoMoveNotice(`${game.drawCycle.cycleId + 1}:current`);
-    setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 1, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
     setSelectedColumn(null); setSelectedStart(null); setMessage('Unfinished cards shuffled into a fresh layout.');
+    if (settings.reducedMotion) {
+      setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 20, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const canvasRect = canvas.getBoundingClientRect();
+    const rectFor = (element: HTMLElement): FlightRect => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left - canvasRect.left, top: rect.top - canvasRect.top, width: rect.width, height: rect.height };
+    };
+    const stockIds = new Set(game.stock.map((card) => card.id));
+    const wasteIds = new Set(game.waste.map((card) => card.id));
+    const flights = cards.flatMap((card, index) => {
+      const source = cardRefs.current[card.id] ?? (stockIds.has(card.id) ? stockPileRef.current : null) ?? (wasteIds.has(card.id) ? wastePileRef.current : null) ?? stockPileRef.current ?? wastePileRef.current;
+      if (!source) return [];
+      const original = rectFor(source);
+      const pileOffset = (stockIds.has(card.id) ? (index % 5) : wasteIds.has(card.id) ? (index % 3) : 0) * 1.5;
+      const from = { ...original, left: original.left + pileOffset, top: original.top + pileOffset };
+      const angle = index * 2.399;
+      const radius = 5 + (index % 7) * 4;
+      const center = { ...from, left: canvasRect.width / 2 - from.width / 2 + Math.cos(angle) * radius, top: canvasRect.height * .49 - from.height / 2 + Math.sin(angle) * radius };
+      return [{ card: { ...card }, from, center, turn: ((index % 2 ? 1 : -1) * (12 + (index % 6) * 5)) }];
+    });
+    if (!flights.length) {
+      setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 20, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
+      return;
+    }
+    setShuffleAnimation({ phase: 'source', cards: flights });
+    window.requestAnimationFrame(() => setShuffleAnimation((current) => current ? { ...current, phase: 'gather' } : null));
+    window.setTimeout(() => {
+      setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 20, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
+      setShuffleAnimation((current) => current ? { ...current, phase: 'mix' } : null);
+    }, 540);
   }
 
   function undo() {
@@ -471,7 +539,7 @@ export default function Home() {
       waste: latest.kind === 'shuffle' ? latest.previousLayout?.waste ?? current.waste : latest.kind === 'draw' ? current.waste.slice(0, -latest.cards.length) : latest.kind === 'redeal' ? latest.cards : latest.from === 'waste' ? [...current.waste, ...latest.cards.map((card) => ({ ...card, faceUp: true }))] : current.waste,
       foundations: latest.kind === 'foundation' ? latest.cards[0].type === 'category' ? current.foundations.map((id, index) => index === latest.to ? null : id) : current.foundations.map((id, index) => index === latest.to && id === null ? latest.cards[0].categoryId : id) : current.foundations,
       completed: latest.kind === 'foundation' && latest.cards[0].type === 'word' ? { ...current.completed, [latest.cards[0].categoryId]: current.completed[latest.cards[0].categoryId].slice(0, -latest.cards.length) } : current.completed,
-      moves: Math.max(0, current.moves - 1), history: current.history.slice(0, -1), drawCycle: latest.drawCycleBefore ?? current.drawCycle,
+      moves: Math.max(0, current.moves - (latest.moveCost ?? 1)), history: current.history.slice(0, -1), drawCycle: latest.drawCycleBefore ?? current.drawCycle,
     }));
     setSelectedColumn(null); setSelectedStart(null); setMessage('Last move undone.');
   }
@@ -520,7 +588,7 @@ export default function Home() {
 
   return <main className="app-shell"><section
     ref={canvasRef}
-    className={`game-canvas theme-${theme.id} interaction-${settings.interactionMode} ${settings.reducedMotion ? 'reduced-motion' : ''}`}
+    className={`game-canvas theme-${theme.id} interaction-${settings.interactionMode} ${settings.reducedMotion ? 'reduced-motion' : ''} ${shuffleAnimation ? 'shuffle-active' : ''}`}
     aria-label="Solitaire Associations game board"
     onPointerDownCapture={() => { lastTouchDrop.current = 0; }}
     onClickCapture={(event) => {
@@ -548,15 +616,32 @@ export default function Home() {
         <CardFace visual={visual} category={card.type === 'category'} />
       </div>;
     })()}
+    {shuffleAnimation && <div className="shuffle-flight-layer" data-phase={shuffleAnimation.phase} aria-hidden="true">{shuffleAnimation.cards.map((flight, index) => {
+      const target = shuffleAnimation.phase === 'scatter' ? flight.destination ?? flight.center : flight.center;
+      const startCenterX = flight.from.left + flight.from.width / 2;
+      const startCenterY = flight.from.top + flight.from.height / 2;
+      const targetCenterX = target.left + target.width / 2;
+      const targetCenterY = target.top + target.height / 2;
+      const mixing = shuffleAnimation.phase === 'mix';
+      const mixX = mixing ? Math.cos(index * 2.399) * 12 : 0;
+      const mixY = mixing ? Math.sin(index * 2.399) * 12 : 0;
+      const dx = shuffleAnimation.phase === 'source' ? 0 : targetCenterX - startCenterX + mixX;
+      const dy = shuffleAnimation.phase === 'source' ? 0 : targetCenterY - startCenterY + mixY;
+      const scaleX = shuffleAnimation.phase === 'gather' || mixing ? .58 : shuffleAnimation.phase === 'scatter' ? target.width / flight.from.width : 1;
+      const scaleY = shuffleAnimation.phase === 'gather' || mixing ? .58 : shuffleAnimation.phase === 'scatter' ? target.height / flight.from.height : 1;
+      const turn = shuffleAnimation.phase === 'source' ? 0 : shuffleAnimation.phase === 'scatter' ? 0 : flight.turn + (mixing ? (index % 2 ? 1 : -1) * 30 : 0);
+      const visual = flight.card.faceUp ? boardCardVisual(flight.card.categoryId, flight.card.label, flight.card.type) : null;
+      return <div key={flight.card.id} className={`word-card shuffle-flight-card ${flight.card.type} ${flight.card.faceUp ? `uncovered full ${labelSizeClass(flight.card.label)}` : 'covered'}`} style={{ left: flight.from.left, top: flight.from.top, width: flight.from.width, height: flight.from.height, transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scaleX}, ${scaleY}) rotate(${turn}deg)`, transitionDuration: shuffleAnimation.phase === 'gather' ? '460ms' : shuffleAnimation.phase === 'scatter' ? '540ms' : '220ms', transitionDelay: shuffleAnimation.phase === 'gather' ? `${(index % 12) * 7}ms` : '0ms' }}>{visual && <CardFace visual={visual} category={flight.card.type === 'category'} />}</div>;
+    })}</div>}
     {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories</small></button>)}</section>}
     {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
-    {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves found in a full draw cycle' : game.stock.length || game.waste.length ? 'No matching moves on the board' : 'No legal moves remain'}</strong><span>{game.drawCycle.deadEnd ? 'Shuffle the unfinished cards or undo a move to continue.' : game.stock.length ? 'Open a card from the stock pile to continue.' : game.waste.length ? 'Redeal the waste pile to see the cards again.' : game.history.length ? 'Undo a move or restart this deal.' : 'Restart this deal to try a new shuffle.'}</span></section>}
+    {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves found in a full draw cycle' : game.stock.length || game.waste.length ? 'No matching moves on the board' : 'No legal moves remain'}</strong><span>{game.drawCycle.deadEnd ? 'Shuffle the unfinished cards into a fresh layout. This adds 20 moves.' : game.stock.length ? 'Open a card from the stock pile to continue.' : game.waste.length ? 'Redeal the waste pile to see the cards again.' : game.history.length ? 'Undo a move or restart this deal.' : 'Restart this deal to try a new shuffle.'}</span>{game.drawCycle.deadEnd && <button className="stuck-panel-action" onClick={shuffleRemainingCards}>Shuffle &amp; continue · +20 moves</button>}</section>}
     <div className="play-area">
     <section className="stock-row" aria-label="Draw pile">
       <div className="stock-moves"><span>Moves</span><strong>{game.moves}</strong></div>
-    {game.waste.at(-1) ? (() => { const card = game.waste.at(-1)!; const visual = boardCardVisual(card.categoryId, card.label, card.type); return <button ref={(element) => { cardRefs.current[card.id] = element; }} data-card-id={card.id} draggable={settings.interactionMode === 'drag' && !isComplete} onPointerDown={(event) => !isComplete && beginTouchDrag(event, card, 'waste')} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect('waste'); }} className={`waste-card ${card.type} ${labelSizeClass(card.label)} ${selectedColumn === 'waste' ? 'selected' : ''}`} onClick={() => select('waste')} disabled={isComplete} aria-label={visual.alt}><CardFace visual={visual} category={card.type === 'category'} /></button>; })() : <div className="waste-empty">Open a card</div>}
-      <button className={`stock-card ${!game.stock.length && game.waste.length ? 'redeal-card' : ''}`} onClick={!game.stock.length && game.waste.length ? redeal : drawCard} disabled={isComplete || (!game.stock.length && !game.waste.length)} aria-label={!game.stock.length && game.waste.length ? 'Redeal waste pile' : 'Open next card'}>{!game.stock.length && game.waste.length ? <span className="redeal-label">Redeal</span> : settings.showStockCount && <span>{game.stock.length}</span>}</button>
+    {game.waste.at(-1) ? (() => { const card = game.waste.at(-1)!; const visual = boardCardVisual(card.categoryId, card.label, card.type); return <button ref={(element) => { cardRefs.current[card.id] = element; wastePileRef.current = element; }} data-card-id={card.id} draggable={settings.interactionMode === 'drag' && !isComplete} onPointerDown={(event) => !isComplete && beginTouchDrag(event, card, 'waste')} onDragStart={() => { if (settings.interactionMode === 'drag') beginDragSelect('waste'); }} className={`waste-card ${card.type} ${labelSizeClass(card.label)} ${selectedColumn === 'waste' ? 'selected' : ''}`} onClick={() => select('waste')} disabled={isComplete} aria-label={visual.alt}><CardFace visual={visual} category={card.type === 'category'} /></button>; })() : <div className="waste-empty" ref={(element) => { wastePileRef.current = element; }}>Open a card</div>}
+      <button ref={stockPileRef} className={`stock-card ${!game.stock.length && game.waste.length ? 'redeal-card' : ''}`} onClick={!game.stock.length && game.waste.length ? redeal : drawCard} disabled={isComplete || (!game.stock.length && !game.waste.length)} aria-label={!game.stock.length && game.waste.length ? 'Redeal waste pile' : 'Open next card'}>{!game.stock.length && game.waste.length ? <span className="redeal-label">Redeal</span> : settings.showStockCount && <span>{game.stock.length}</span>}</button>
     </section>
     <section className="foundation-row" aria-label="Category foundations">{game.foundations.map((categoryId, index) => { const category = categoryId ? categories.get(categoryId) ?? null : null; const completedWords = category ? game.completed[category.id] ?? [] : []; const latestWord = completedWords.at(-1); const latestWordClass = latestWord ? labelSizeClass(latestWord) : ''; const categoryVisual = category ? boardCardVisual(category.id, category.name, 'category') : null; const wordVisual = category && latestWord ? boardCardVisual(category.id, latestWord, 'word') : null; const celebrating = celebratingSlot === index && celebratingCategory ? categories.get(celebratingCategory) : null; return <button ref={(element) => { cardRefs.current[`foundation-${index}`] = element; }} data-foundation-index={index} className={`foundation ${category ? 'occupied' : ''} ${latestWord ? 'stacked' : ''} ${category ? labelSizeClass(category.name) : ''} ${celebrating ? 'completed' : ''}`} key={index} onClick={() => moveToFoundation(index)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); moveToFoundation(index); } }} disabled={isComplete}>{celebrating ? <><span>✓ {celebrating.name}</span><small>Complete!</small></> : category ? <>{latestWord && wordVisual ? <><span className={`foundation-base`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category partial /></span><span className={`foundation-top ${latestWordClass}`} aria-label={wordVisual.alt}><CardFace visual={wordVisual} /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span></> : <span className={`foundation-alone`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span>}</> : <span>Category</span>}</button>; })}</section>
     <section className="tableau" aria-label="Tableau cards">{game.tableau.map((column, columnIndex) => {
