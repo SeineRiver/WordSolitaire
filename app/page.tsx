@@ -10,7 +10,7 @@ type Category = { id: string; name: string; words: string[]; visual?: { kind?: s
 type Card = { id: string; type: 'word' | 'category'; label: string; categoryId: string; faceUp: boolean };
 type Source = number | 'waste';
 type DrawCycleState = { drawsRemaining: number; hadLegalMove: boolean; deadEnd: boolean; cycleId: number };
-type Move = { kind: 'stack' | 'foundation' | 'draw' | 'redeal' | 'shuffle'; from: Source | 'stock'; fromIndex?: number; to?: number; cards: Card[]; moveCost?: number; drawCycleBefore?: DrawCycleState; previousLayout?: { tableau: Card[][]; stock: Card[]; waste: Card[] } };
+type Move = { kind: 'stack' | 'foundation' | 'draw' | 'redeal' | 'shuffle' | 'lifeline'; from: Source | 'stock'; fromIndex?: number; to?: number; cards: Card[]; moveCost?: number; drawCycleBefore?: DrawCycleState; previousLayout?: { tableau: Card[][]; stock: Card[]; waste: Card[] } };
 type Level = { id: string; name: string; difficulty: number; difficultyScore: number; totalCards: number; categoryCount: number; wordCounts: number[]; cardCount: number };
 type GameState = { categoryIds: string[]; tableau: Card[][]; stock: Card[]; waste: Card[]; foundations: (string | null)[]; completed: Record<string, string[]>; moves: number; history: Move[]; drawCycle: DrawCycleState };
 type Settings = { themeId: string; reducedMotion: boolean; showStockCount: boolean; allowCategoryStack: boolean; interactionMode: 'click' | 'drag' };
@@ -19,7 +19,7 @@ type TouchDrag = { card: Card; x: number; y: number };
 type Theme = { id: string; name: string; colors: Record<string, string>; cards: { borderWidth: number; borderRadius: number; shadow: string } };
 type FlightRect = { left: number; top: number; width: number; height: number };
 type FlyingCard = { card: Card; from: FlightRect; center: FlightRect; destination?: FlightRect; turn: number };
-type ShuffleAnimation = { phase: 'source' | 'gather' | 'mix' | 'scatter'; cards: FlyingCard[] };
+type ShuffleAnimation = { kind: 'shuffle' | 'lifeline'; phase: 'source' | 'gather' | 'mix' | 'scatter'; cards: FlyingCard[] };
 
 const categories = new Map((categoryData.categories as Category[]).map((category) => [category.id, category]));
 const themes = themeData.themes as Theme[];
@@ -201,6 +201,7 @@ export default function Home() {
   const noMovesAvailable = useMemo(() => !isComplete && !hasLegalMove(game, settings.allowCategoryStack), [game, isComplete, settings.allowCategoryStack]);
   const noMoveNoticeKey = `${game.drawCycle.cycleId}:${game.drawCycle.deadEnd ? 'full-cycle' : 'current'}`;
   const showNoMoveNotice = noMovesAvailable && dismissedNoMoveNoticeKey !== noMoveNoticeKey;
+  const faceDownCardCount = useMemo(() => game.tableau.reduce((total, column) => total + column.filter((card) => !card.faceUp).length, 0), [game.tableau]);
   const categoryTotals = useMemo(() => {
     const totals = new Map(Object.entries(game.completed).map(([id, words]) => [id, words.length]));
     for (const pile of [...game.tableau, game.stock, game.waste]) {
@@ -486,6 +487,29 @@ export default function Home() {
     setSelectedColumn(null); setSelectedStart(null); setMessage('Waste pile redealt into the stock.');
   }
 
+  function createFlights(cards: Card[]) {
+    const canvas = canvasRef.current;
+    if (!canvas) return [];
+    const canvasRect = canvas.getBoundingClientRect();
+    const rectFor = (element: HTMLElement): FlightRect => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left - canvasRect.left, top: rect.top - canvasRect.top, width: rect.width, height: rect.height };
+    };
+    const stockIds = new Set(game.stock.map((card) => card.id));
+    const wasteIds = new Set(game.waste.map((card) => card.id));
+    return cards.flatMap((card, index) => {
+      const source = cardRefs.current[card.id] ?? (stockIds.has(card.id) ? stockPileRef.current : null) ?? (wasteIds.has(card.id) ? wastePileRef.current : null) ?? stockPileRef.current ?? wastePileRef.current;
+      if (!source) return [];
+      const original = rectFor(source);
+      const pileOffset = (stockIds.has(card.id) ? (index % 5) : wasteIds.has(card.id) ? (index % 3) : 0) * 1.5;
+      const from = { ...original, left: original.left + pileOffset, top: original.top + pileOffset };
+      const angle = index * 2.399;
+      const radius = 5 + (index % 7) * 4;
+      const center = { ...from, left: canvasRect.width / 2 - from.width / 2 + Math.cos(angle) * radius, top: canvasRect.height * .49 - from.height / 2 + Math.sin(angle) * radius };
+      return [{ card: { ...card }, from, center, turn: ((index % 2 ? 1 : -1) * (12 + (index % 6) * 5)) }];
+    });
+  }
+
   function shuffleRemainingCards() {
     if (!game.drawCycle.deadEnd || isComplete) return;
     const cards = [...game.tableau.flat().filter((card) => !card.faceUp), ...game.stock, ...game.waste];
@@ -505,34 +529,49 @@ export default function Home() {
       return;
     }
 
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const canvasRect = canvas.getBoundingClientRect();
-    const rectFor = (element: HTMLElement): FlightRect => {
-      const rect = element.getBoundingClientRect();
-      return { left: rect.left - canvasRect.left, top: rect.top - canvasRect.top, width: rect.width, height: rect.height };
-    };
-    const stockIds = new Set(game.stock.map((card) => card.id));
-    const wasteIds = new Set(game.waste.map((card) => card.id));
-    const flights = cards.flatMap((card, index) => {
-      const source = cardRefs.current[card.id] ?? (stockIds.has(card.id) ? stockPileRef.current : null) ?? (wasteIds.has(card.id) ? wastePileRef.current : null) ?? stockPileRef.current ?? wastePileRef.current;
-      if (!source) return [];
-      const original = rectFor(source);
-      const pileOffset = (stockIds.has(card.id) ? (index % 5) : wasteIds.has(card.id) ? (index % 3) : 0) * 1.5;
-      const from = { ...original, left: original.left + pileOffset, top: original.top + pileOffset };
-      const angle = index * 2.399;
-      const radius = 5 + (index % 7) * 4;
-      const center = { ...from, left: canvasRect.width / 2 - from.width / 2 + Math.cos(angle) * radius, top: canvasRect.height * .49 - from.height / 2 + Math.sin(angle) * radius };
-      return [{ card: { ...card }, from, center, turn: ((index % 2 ? 1 : -1) * (12 + (index % 6) * 5)) }];
-    });
+    const flights = createFlights(cards);
     if (!flights.length) {
       setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 20, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
       return;
     }
-    setShuffleAnimation({ phase: 'source', cards: flights });
+    setShuffleAnimation({ kind: 'shuffle', phase: 'source', cards: flights });
     window.requestAnimationFrame(() => setShuffleAnimation((current) => current ? { ...current, phase: 'gather' } : null));
     window.setTimeout(() => {
       setGame((current) => ({ ...current, tableau, stock, waste: [], moves: current.moves + 20, history: [...current.history, { kind: 'shuffle', from: 'stock', cards: [], moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }], drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 } }));
+      setShuffleAnimation((current) => current ? { ...current, phase: 'mix' } : null);
+    }, 540);
+  }
+
+  function freeOneFaceDownCardPerPile() {
+    if (!game.drawCycle.deadEnd || isComplete) return;
+    const seed = randomSeed();
+    const cards = game.tableau.flatMap((column, index) => {
+      const hidden = column.filter((card) => !card.faceUp);
+      const selected = shuffled(hidden, seed + index * 7919)[0];
+      return selected ? [selected] : [];
+    });
+    if (!cards.length) return;
+    const ids = new Set(cards.map((card) => card.id));
+    const tableau = game.tableau.map((column) => column.filter((card) => !ids.has(card.id)));
+    const stock = [...game.stock, ...cards.map((card) => ({ ...card, faceUp: false }))];
+    const applyLifeline = () => setGame((current) => ({
+      ...current,
+      tableau,
+      stock,
+      moves: current.moves + 20,
+      history: [...current.history, { kind: 'lifeline', from: 'stock', cards, moveCost: 20, previousLayout: { tableau: current.tableau, stock: current.stock, waste: current.waste }, drawCycleBefore: current.drawCycle }],
+      drawCycle: { drawsRemaining: stock.length, hadLegalMove: false, deadEnd: false, cycleId: current.drawCycle.cycleId + 1 },
+    }));
+
+    dismissNoMoveNotice(`${game.drawCycle.cycleId + 1}:current`);
+    setSelectedColumn(null); setSelectedStart(null); setMessage('One hidden card from each pile moved to the stock.');
+    if (settings.reducedMotion) { applyLifeline(); return; }
+    const flights = createFlights(cards);
+    if (!flights.length) { applyLifeline(); return; }
+    setShuffleAnimation({ kind: 'lifeline', phase: 'source', cards: flights });
+    window.requestAnimationFrame(() => setShuffleAnimation((current) => current ? { ...current, phase: 'gather' } : null));
+    window.setTimeout(() => {
+      applyLifeline();
       setShuffleAnimation((current) => current ? { ...current, phase: 'mix' } : null);
     }, 540);
   }
@@ -543,9 +582,9 @@ export default function Home() {
     const previousCycle = latest.drawCycleBefore ?? game.drawCycle;
     dismissNoMoveNotice(`${previousCycle.cycleId}:${previousCycle.deadEnd ? 'full-cycle' : 'current'}`);
     setGame((current) => ({ ...current,
-      tableau: latest.kind === 'shuffle' ? latest.previousLayout?.tableau ?? current.tableau : current.tableau.map((column, index) => index === latest.from ? restoreToColumn(column, latest.cards, latest.fromIndex) : latest.kind === 'stack' && index === latest.to ? column.slice(0, -latest.cards.length) : column),
-      stock: latest.kind === 'shuffle' ? latest.previousLayout?.stock ?? current.stock : latest.kind === 'draw' ? [...current.stock, ...latest.cards.map((card) => ({ ...card, faceUp: false }))] : latest.kind === 'redeal' ? [] : current.stock,
-      waste: latest.kind === 'shuffle' ? latest.previousLayout?.waste ?? current.waste : latest.kind === 'draw' ? current.waste.slice(0, -latest.cards.length) : latest.kind === 'redeal' ? latest.cards : latest.from === 'waste' ? [...current.waste, ...latest.cards.map((card) => ({ ...card, faceUp: true }))] : current.waste,
+      tableau: latest.kind === 'shuffle' || latest.kind === 'lifeline' ? latest.previousLayout?.tableau ?? current.tableau : current.tableau.map((column, index) => index === latest.from ? restoreToColumn(column, latest.cards, latest.fromIndex) : latest.kind === 'stack' && index === latest.to ? column.slice(0, -latest.cards.length) : column),
+      stock: latest.kind === 'shuffle' || latest.kind === 'lifeline' ? latest.previousLayout?.stock ?? current.stock : latest.kind === 'draw' ? [...current.stock, ...latest.cards.map((card) => ({ ...card, faceUp: false }))] : latest.kind === 'redeal' ? [] : current.stock,
+      waste: latest.kind === 'shuffle' || latest.kind === 'lifeline' ? latest.previousLayout?.waste ?? current.waste : latest.kind === 'draw' ? current.waste.slice(0, -latest.cards.length) : latest.kind === 'redeal' ? latest.cards : latest.from === 'waste' ? [...current.waste, ...latest.cards.map((card) => ({ ...card, faceUp: true }))] : current.waste,
       foundations: latest.kind === 'foundation' ? latest.cards[0].type === 'category' ? current.foundations.map((id, index) => index === latest.to ? null : id) : current.foundations.map((id, index) => index === latest.to && id === null ? latest.cards[0].categoryId : id) : current.foundations,
       completed: latest.kind === 'foundation' && latest.cards[0].type === 'word' ? { ...current.completed, [latest.cards[0].categoryId]: current.completed[latest.cards[0].categoryId].slice(0, -latest.cards.length) } : current.completed,
       moves: Math.max(0, current.moves - (latest.moveCost ?? 1)), history: current.history.slice(0, -1), drawCycle: latest.drawCycleBefore ?? current.drawCycle,
@@ -625,7 +664,7 @@ export default function Home() {
         <CardFace visual={visual} category={card.type === 'category'} />
       </div>;
     })()}
-    {shuffleAnimation && <div className="shuffle-flight-layer" data-phase={shuffleAnimation.phase} aria-hidden="true">{shuffleAnimation.cards.map((flight, index) => {
+    {shuffleAnimation && <div className={`shuffle-flight-layer ${shuffleAnimation.kind}`} data-phase={shuffleAnimation.phase} aria-hidden="true">{shuffleAnimation.cards.map((flight, index) => {
       const target = shuffleAnimation.phase === 'scatter' ? flight.destination ?? flight.center : flight.center;
       const startCenterX = flight.from.left + flight.from.width / 2;
       const startCenterY = flight.from.top + flight.from.height / 2;
@@ -645,7 +684,7 @@ export default function Home() {
     {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}</span><small>{item.cardCount} cards · {item.categoryCount} categories</small></button>)}</section>}
     {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
-    {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves this cycle.' : game.stock.length ? 'No match. Open a card.' : game.waste.length ? 'No match. Redeal the waste.' : 'No legal moves. Undo or restart.'}</strong>{game.drawCycle.deadEnd && <button className="stuck-panel-action" onClick={shuffleRemainingCards}>Shuffle hidden · +20</button>}</section>}
+    {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves this cycle.' : game.stock.length ? 'No match. Open a card.' : game.waste.length ? 'No match. Redeal the waste.' : 'No legal moves. Undo or restart.'}</strong>{game.drawCycle.deadEnd && <div className="stuck-panel-actions"><button className="stuck-panel-action" onClick={shuffleRemainingCards} title="Shuffle the face-down cards, stock, and waste; costs 20 moves">Shuffle hidden · +20</button>{faceDownCardCount > 0 && <button className="stuck-panel-action" onClick={freeOneFaceDownCardPerPile} title="Move one random face-down card from each tableau pile to stock; costs 20 moves">Free 1 per pile · +20</button>}</div>}</section>}
     <div className="play-area">
     <section className="stock-row" aria-label="Draw pile">
       <div className="stock-moves"><span>Moves</span><strong>{game.moves}</strong></div>
