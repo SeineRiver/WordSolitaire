@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import categoryData from '../content/categories.json';
 import levelData from '../content/levels.json';
 import themeData from '../content/themes.json';
@@ -15,8 +15,16 @@ type Level = { id: string; name: string; difficulty: number; difficultyScore: nu
 type GameState = { categoryIds: string[]; tableau: Card[][]; stock: Card[]; waste: Card[]; foundations: (string | null)[]; completed: Record<string, string[]>; moves: number; history: Move[]; drawCycle: DrawCycleState };
 type Settings = { themeId: string; reducedMotion: boolean; showStockCount: boolean; allowCategoryStack: boolean; interactionMode: 'click' | 'drag' };
 type HintArrow = { from: { x: number; y: number }; to: { x: number; y: number } };
+type ClearBest = { levelId: string; moves: number; isNewBest: boolean; previousBest?: number };
 type TouchDrag = { card: Card; x: number; y: number };
-type Theme = { id: string; name: string; colors: Record<string, string>; cards: { borderWidth: number; borderRadius: number; shadow: string } };
+type ThemeColors = Record<string, string> & {
+  canvasStart: string; canvasEnd: string; wordFront: string; categoryFront: string;
+  cardBack: string; cardBackStripe: string; wordText: string; categoryText: string;
+  cardBorder: string; selectedBorder: string; uiText: string; uiMuted: string;
+  uiSurface: string; uiRaised: string; uiRaisedText: string; uiBorder: string;
+  uiAccent: string; uiAccentText: string;
+};
+type Theme = { id: string; name: string; colors: ThemeColors; cards: { borderWidth: number; borderRadius: number; shadow: string } };
 type FlightRect = { left: number; top: number; width: number; height: number };
 type FlyingCard = { card: Card; from: FlightRect; center: FlightRect; destination?: FlightRect; turn: number };
 type ShuffleAnimation = { kind: 'shuffle' | 'lifeline'; phase: 'source' | 'gather' | 'mix' | 'scatter'; cards: FlyingCard[] };
@@ -175,6 +183,7 @@ export default function Home() {
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [personalBests, setPersonalBests] = useState<Record<string, number>>({});
+  const [clearBest, setClearBest] = useState<ClearBest | null>(null);
   const [celebratingSlot, setCelebratingSlot] = useState<number | null>(null);
   const [celebratingCategory, setCelebratingCategory] = useState<string | null>(null);
   const [message, setMessage] = useState('Move an uncovered category card to an empty foundation.');
@@ -387,7 +396,12 @@ export default function Home() {
   useEffect(() => { if (saveReady) localStorage.setItem(SAVE_KEY, JSON.stringify({ schemaVersion: 6, levelId: level.id, updatedAt: new Date().toISOString(), game })); }, [game, level, saveReady]);
   useEffect(() => {
     if (!saveReady || !personalBestsReady || !isComplete) return;
-    setPersonalBests((current) => current[level.id] !== undefined && current[level.id] <= game.moves ? current : { ...current, [level.id]: game.moves });
+    const previousBest = personalBests[level.id];
+    const isNewBest = previousBest === undefined || game.moves < previousBest;
+    setClearBest((current) => current?.levelId === level.id && current.moves === game.moves
+      ? current
+      : { levelId: level.id, moves: game.moves, isNewBest, previousBest });
+    if (isNewBest) setPersonalBests((current) => ({ ...current, [level.id]: game.moves }));
   }, [game.moves, isComplete, level.id, personalBestsReady, saveReady]);
 
   function select(source: Source, cardIndex?: number) {
@@ -636,7 +650,7 @@ export default function Home() {
     setMessage('Hint: look for two uncovered words that belong together and stack one on the other.');
   }
 
-  function restart() { dismissNoMoveNotice('0:current'); setGame(makeGame(randomSeed(), level)); setSelectedColumn(null); setSelectedStart(null); setMessage('New deal: uncover a category card or match two related words.'); }
+  function restart() { dismissNoMoveNotice('0:current'); setClearBest(null); setGame(makeGame(randomSeed(), level)); setSelectedColumn(null); setSelectedStart(null); setMessage('New deal: uncover a category card or match two related words.'); }
 
   function currentCompletedCount(categoryId: string) {
     return game.completed[categoryId]?.length ?? 0;
@@ -644,7 +658,7 @@ export default function Home() {
 
   function chooseLevel(nextLevel: typeof levels[number]) {
     dismissNoMoveNotice('0:current');
-    setLevel(nextLevel); setGame(makeGame(randomSeed(), nextLevel)); setSelectedColumn(null); setSelectedStart(null); setCelebratingSlot(null); setCelebratingCategory(null); setShowLevels(false); setMessage(`Level ${nextLevel.difficulty} ready.`);
+    setClearBest(null); setLevel(nextLevel); setGame(makeGame(randomSeed(), nextLevel)); setSelectedColumn(null); setSelectedStart(null); setCelebratingSlot(null); setCelebratingCategory(null); setShowLevels(false); setMessage(`Level ${nextLevel.difficulty} ready.`);
   }
 
   function goToNextLevel() {
@@ -656,9 +670,31 @@ export default function Home() {
     return resolveCardVisual(categories.get(categoryId), label, type === 'category', failedImages);
   }
 
-  return <main className="app-shell"><section
+  return <main className="app-shell" style={{ '--theme-canvas-start': theme.colors.canvasStart, '--theme-canvas-end': theme.colors.canvasEnd } as CSSProperties}><section
     ref={canvasRef}
     className={`game-canvas theme-${theme.id} interaction-${settings.interactionMode} ${settings.reducedMotion ? 'reduced-motion' : ''} ${shuffleAnimation ? 'shuffle-active' : ''}`}
+    style={{
+      '--theme-canvas-start': theme.colors.canvasStart,
+      '--theme-canvas-end': theme.colors.canvasEnd,
+      '--theme-word-front': theme.colors.wordFront,
+      '--theme-category-front': theme.colors.categoryFront,
+      '--theme-card-back': theme.colors.cardBack,
+      '--theme-card-back-stripe': theme.colors.cardBackStripe,
+      '--theme-word-text': theme.colors.wordText,
+      '--theme-category-text': theme.colors.categoryText,
+      '--theme-card-border': theme.colors.cardBorder,
+      '--theme-selected-border': theme.colors.selectedBorder,
+      '--theme-ui-text': theme.colors.uiText,
+      '--theme-ui-muted': theme.colors.uiMuted,
+      '--theme-ui-surface': theme.colors.uiSurface,
+      '--theme-ui-raised': theme.colors.uiRaised,
+      '--theme-ui-raised-text': theme.colors.uiRaisedText,
+      '--theme-ui-border': theme.colors.uiBorder,
+      '--theme-ui-accent': theme.colors.uiAccent,
+      '--theme-ui-accent-text': theme.colors.uiAccentText,
+      '--theme-card-border-width': `${theme.cards.borderWidth}px`,
+      '--theme-card-radius': `${theme.cards.borderRadius}px`,
+    } as CSSProperties}
     aria-label="Solitaire Associations game board"
     onPointerDownCapture={() => { lastTouchDrop.current = 0; }}
     onClickCapture={(event) => {
@@ -677,6 +713,7 @@ export default function Home() {
     <header className="topbar"><button className="level-select top-level" onClick={() => setShowLevels((open) => !open)} aria-expanded={showLevels}>Level {level.difficulty} - {level.cardCount} cards</button><div className="topbar-right"><button className="top-action icon-action" onClick={hint} disabled={isComplete} aria-label="Hint" title="Hint"><span aria-hidden="true">💡</span></button><button className="top-action icon-action" onClick={undo} disabled={game.history.length === 0} aria-label="Undo" title="Undo"><img className="undo-icon" src="/undo-icon.png" alt="" aria-hidden="true" /></button><button className="restart icon-action" onClick={restart} aria-label="Restart level" title="Restart"><img className="restart-icon" src="/restart-icon.png" alt="" aria-hidden="true" /></button><button className="top-action icon-action settings-action" onClick={() => setShowSettings((open) => !open)} aria-expanded={showSettings} aria-label="Settings" title="Settings"><span aria-hidden="true">⚙︎</span></button></div>
     {showSettings && <section className="settings-panel" aria-label="Game settings"><div className="settings-heading"><strong>Settings</strong><button onClick={() => setShowSettings(false)} aria-label="Close settings">×</button></div><label><span>Theme</span><select value={settings.themeId} onChange={(event) => setSettings((current) => ({ ...current, themeId: event.target.value }))}>{themes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label><span>Interaction</span><select value={settings.interactionMode} onChange={(event) => setSettings((current) => ({ ...current, interactionMode: event.target.value === 'drag' ? 'drag' : 'click' }))}><option value="click">Click</option><option value="drag">Drag &amp; drop</option></select></label><label><span>Reduced motion</span><input type="checkbox" checked={settings.reducedMotion} onChange={(event) => setSettings((current) => ({ ...current, reducedMotion: event.target.checked }))} /></label><label><span>Show stock count</span><input type="checkbox" checked={settings.showStockCount} onChange={(event) => setSettings((current) => ({ ...current, showStockCount: event.target.checked }))} /></label><label><span>Allow category stacking</span><input type="checkbox" checked={settings.allowCategoryStack} onChange={(event) => setSettings((current) => ({ ...current, allowCategoryStack: event.target.checked }))} /></label></section>}
     </header>
+    <p className="message" role="status" aria-live="polite" aria-atomic="true">{message}</p>
     {flash && <div className="flash-message" role="alert">{flash}</div>}
     {hintArrow && <svg className="hint-arrow-overlay" viewBox={`0 0 ${canvasRef.current?.clientWidth ?? 1} ${canvasRef.current?.clientHeight ?? 1}`} aria-hidden="true"><defs><marker id="hint-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" /></marker></defs><path className="hint-arrow-path" d={`M ${hintArrow.from.x} ${hintArrow.from.y} Q ${(hintArrow.from.x + hintArrow.to.x) / 2 + 30} ${(hintArrow.from.y + hintArrow.to.y) / 2 - 35} ${hintArrow.to.x} ${hintArrow.to.y}`} markerEnd="url(#hint-arrowhead)" /></svg>}
     {touchDrag && (() => {
@@ -703,8 +740,8 @@ export default function Home() {
       const visual = flight.card.faceUp ? boardCardVisual(flight.card.categoryId, flight.card.label, flight.card.type) : null;
       return <div key={flight.card.id} className={`word-card shuffle-flight-card ${flight.card.type} ${flight.card.faceUp ? `uncovered full ${labelSizeClass(flight.card.label)}` : 'covered'}`} style={{ left: flight.from.left, top: flight.from.top, width: flight.from.width, height: flight.from.height, transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scaleX}, ${scaleY}) rotate(${turn}deg)`, transitionDuration: shuffleAnimation.phase === 'gather' ? '460ms' : shuffleAnimation.phase === 'scatter' ? '540ms' : '220ms', transitionDelay: shuffleAnimation.phase === 'gather' ? `${(index % 12) * 7}ms` : '0ms' }}>{visual && <CardFace visual={visual} category={flight.card.type === 'category'} />}</div>;
     })}</div>}
-    {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => <button ref={item.id === level.id ? currentLevelRef : undefined} className={item.id === level.id ? 'current' : ''} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}{personalBests[item.id] !== undefined ? ` (best ${personalBests[item.id]} moves)` : ''}</span><small>{item.cardCount} cards, {item.categoryCount} categories</small></button>)}</section>}
-    {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small></div><span className="complete-sparkle">✦</span></section>}
+    {showLevels && <section ref={levelMenuRef} className="level-menu" aria-label="Choose level">{levels.map((item) => { const cleared = personalBests[item.id] !== undefined; return <button ref={item.id === level.id ? currentLevelRef : undefined} className={`${item.id === level.id ? 'current' : ''} ${cleared ? 'cleared' : ''}`} key={item.id} onClick={() => chooseLevel(item)}><span>Level {item.difficulty}{cleared && <> <b className="level-cleared-check" aria-label="Cleared">✓</b></>}{cleared ? ` (best ${personalBests[item.id]} moves)` : ''}</span><small>{item.cardCount} cards, {item.categoryCount} categories</small></button>; })}</section>}
+    {isComplete && <section className="level-complete" aria-live="polite"><span className="complete-sparkle">✦</span><div><strong>Level Cleared!</strong><small>All {level.categoryCount} categories are complete · {game.moves} moves</small>{clearBest?.levelId === level.id && clearBest.moves === game.moves && <small className="level-best-result">{clearBest.isNewBest ? clearBest.previousBest === undefined ? 'First personal best!' : `New personal best! Previous: ${clearBest.previousBest} moves` : `Personal best: ${personalBests[level.id]} moves`}</small>}</div><span className="complete-sparkle">✦</span></section>}
     {isComplete && <button className="next-level-button" onClick={goToNextLevel}>{levels.findIndex((item) => item.id === level.id) === levels.length - 1 ? <>Replay<br />Level 1</> : <>Next<br />Level</>}</button>}
     {showNoMoveNotice && <section className="stuck-panel" role="status" aria-live="polite"><button className="stuck-panel-close" onClick={() => dismissNoMoveNotice()} aria-label="Dismiss no-moves message" title="Dismiss">×</button><strong>{game.drawCycle.deadEnd ? 'No moves this cycle.' : game.stock.length ? 'No match. Open a card.' : game.waste.length ? 'No match. Redeal the waste.' : 'No legal moves. Undo or restart.'}</strong>{game.drawCycle.deadEnd && <div className="stuck-panel-actions"><button className="stuck-panel-action" onClick={shuffleRemainingCards} title="Shuffle the face-down cards, stock, and waste; costs 20 moves">Shuffle hidden · +20</button>{faceDownCardCount > 0 && <button className="stuck-panel-action" onClick={freeOneFaceDownCardPerPile} title="Move one random face-down card from each tableau pile to stock; costs 20 moves">Free 1 per pile · +20</button>}</div>}</section>}
     <div className="play-area">
@@ -715,7 +752,7 @@ export default function Home() {
     </section>
     <section className="foundation-row" aria-label="Category foundations">{game.foundations.map((categoryId, index) => { const category = categoryId ? categories.get(categoryId) ?? null : null; const completedWords = category ? game.completed[category.id] ?? [] : []; const latestWord = completedWords.at(-1); const latestWordClass = latestWord ? labelSizeClass(latestWord) : ''; const categoryVisual = category ? boardCardVisual(category.id, category.name, 'category') : null; const wordVisual = category && latestWord ? boardCardVisual(category.id, latestWord, 'word') : null; const celebrating = celebratingSlot === index && celebratingCategory ? categories.get(celebratingCategory) : null; return <button ref={(element) => { cardRefs.current[`foundation-${index}`] = element; }} data-foundation-index={index} className={`foundation ${category ? 'occupied' : ''} ${latestWord ? 'stacked' : ''} ${category ? labelSizeClass(category.name) : ''} ${celebrating ? 'completed' : ''}`} key={index} onClick={() => moveToFoundation(index)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag') { event.preventDefault(); moveToFoundation(index); } }} disabled={isComplete}>{celebrating ? <><span>✓ {celebrating.name}</span><small>Complete!</small></> : category ? <>{latestWord && wordVisual ? <><span className={`foundation-base`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category partial /></span><span className={`foundation-top ${latestWordClass}`} aria-label={wordVisual.alt}><CardFace visual={wordVisual} /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span></> : <span className={`foundation-alone`} aria-label={categoryVisual!.alt}><CardFace visual={categoryVisual!} category /><small>{completedWords.length}/{categoryTotals.get(category.id) ?? 0}</small></span>}</> : <span>Category</span>}</button>; })}</section>
     <section className="tableau" aria-label="Tableau cards">{game.tableau.map((column, columnIndex) => {
-      return <div className="word-column" data-column-index={columnIndex} key={columnIndex} onClick={() => column.length === 0 && moveToEmptyColumn(columnIndex)} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag' && column.length === 0) { event.preventDefault(); moveToEmptyColumn(columnIndex); } }} role={column.length === 0 ? 'button' : undefined} tabIndex={column.length === 0 ? 0 : undefined}>{column.map((card, cardIndex) => {
+      return <div className="word-column" data-column-index={columnIndex} key={columnIndex} onClick={() => column.length === 0 && moveToEmptyColumn(columnIndex)} onKeyDown={(event) => { if (column.length === 0 && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); moveToEmptyColumn(columnIndex); } }} onDragOver={(event) => { if (settings.interactionMode === 'drag') event.preventDefault(); }} onDrop={(event) => { if (settings.interactionMode === 'drag' && column.length === 0) { event.preventDefault(); moveToEmptyColumn(columnIndex); } }} role={column.length === 0 ? 'button' : undefined} aria-label={column.length === 0 ? `Empty tableau column ${columnIndex + 1}` : undefined} aria-disabled={column.length === 0 ? selectedColumn === null || isComplete : undefined} tabIndex={column.length === 0 ? 0 : undefined}>{column.map((card, cardIndex) => {
         const accessible = card.faceUp;
         const active = selectedColumn === columnIndex && cardIndex >= (selectedStart ?? column.length);
         const fullyShown = cardIndex === column.length - 1;

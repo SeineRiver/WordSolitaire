@@ -14,7 +14,15 @@
         "wordText": "#243b32",
         "categoryText": "#513c12",
         "cardBorder": "#d7c58f",
-        "selectedBorder": "#ef9b55"
+        "selectedBorder": "#ef9b55",
+        "uiText": "#f9f3e5",
+        "uiMuted": "#c3d5c7",
+        "uiSurface": "#0b291fee",
+        "uiRaised": "#0b291fee",
+        "uiRaisedText": "#f9f3e5",
+        "uiBorder": "#93b79a80",
+        "uiAccent": "#eacb70",
+        "uiAccentText": "#293a2f"
       },
       "cards": {
         "borderWidth": 1,
@@ -35,7 +43,15 @@
         "wordText": "#285348",
         "categoryText": "#654d32",
         "cardBorder": "#d8fff0",
-        "selectedBorder": "#f0b36a"
+        "selectedBorder": "#f0b36a",
+        "uiText": "#eef7f5",
+        "uiMuted": "#c4d8d2",
+        "uiSurface": "#102f35e8",
+        "uiRaised": "#eef8f5f5",
+        "uiRaisedText": "#405064",
+        "uiBorder": "#ffffff66",
+        "uiAccent": "#eccb88",
+        "uiAccentText": "#354d41"
       },
       "cards": {
         "borderWidth": 2,
@@ -56,7 +72,15 @@
         "wordText": "#34554b",
         "categoryText": "#68445a",
         "cardBorder": "#ffffff",
-        "selectedBorder": "#e8a3bc"
+        "selectedBorder": "#e8a3bc",
+        "uiText": "#f4f8f5",
+        "uiMuted": "#cfddd8",
+        "uiSurface": "#173d38e8",
+        "uiRaised": "#f2f1edfa",
+        "uiRaisedText": "#39434b",
+        "uiBorder": "#ffffff66",
+        "uiAccent": "#ffcce1",
+        "uiAccentText": "#634052"
       },
       "cards": {
         "borderWidth": 2,
