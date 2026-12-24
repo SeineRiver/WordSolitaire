@@ -61,6 +61,8 @@ Categories use `visual.kind: "text"` by default; selected categories may use `ic
 
 Themes are defined separately in `content/themes.json`. Each theme has a stable ID, semantic card colors, interface colors, and card geometry tokens. `colors.uiText`, `uiMuted`, `uiSurface`, `uiRaised`, `uiRaisedText`, `uiBorder`, `uiAccent`, and `uiAccentText` style the controls, status message, settings, and level picker alongside the cards. The selected `themeId` is stored with local settings and applied through CSS variables, so adding a theme does not require changing category or level data. Keep the raised surface and its text color readable together, and reserve the accent color for selected and primary actions.
 
+The interface uses self-hosted Fredoka and Nunito variable fonts from `public/fonts/` so typography stays consistent across browsers and works offline after the PWA has cached the font files. Their SIL Open Font License notices are kept alongside the files.
+
 Levels store a generation recipe rather than fixed category IDs. At runtime, the game randomly selects unused categories whose word counts match the recipe:
 
 ```json

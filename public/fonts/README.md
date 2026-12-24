@@ -1,0 +1,1 @@
+Fredoka and Nunito variable Latin WOFF2 files are from `@fontsource-variable/fredoka` and `@fontsource-variable/nunito` version 5.3.1. The adjacent OFL files contain their respective SIL Open Font License notices.
